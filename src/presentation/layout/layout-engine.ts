@@ -20,13 +20,13 @@ export const A4_LAYOUT_DEFAULTS: LayoutOptions = {
     pageHeight: 1123,
     marginTop: 48,
     marginBottom: 48,
-    marginLeft: 44,
+    marginLeft: 82,
     marginRight: 44,
-    staffHeight: 72,
-    staffGap: 24,
-    systemGap: 44,
-    headerHeightFirstPage: 84,
-    minMeasureWidth: 135,
+    staffHeight: 70,
+    staffGap: 28,
+    systemGap: 54,
+    headerHeightFirstPage: 90,
+    minMeasureWidth: 145,
 };
 
 export interface MeasureLayoutSlot {
@@ -84,8 +84,8 @@ function estimateMeasureWidth(
         }
     }
 
-    const contentBonus = Math.max(0, maxItemsInMeasure - 1) * 28;
-    const headerBonus = hasSignatureChange ? 75 : 0;
+    const contentBonus = Math.max(0, maxItemsInMeasure - 1) * 34;
+    const headerBonus = hasSignatureChange ? 110 : 0;
     return minWidth + contentBonus + headerBonus;
 }
 
