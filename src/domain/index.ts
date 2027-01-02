@@ -7,3 +7,4 @@ export * from "./model/notation";
 export * from "./model/score";
 export * from "./model/factories";
 export * from "./rules/validation";
+export * from "./rules/rhythm-fill";
