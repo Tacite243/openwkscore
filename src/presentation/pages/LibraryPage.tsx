@@ -18,6 +18,7 @@ import { scoreRepository } from "@/infrastructure/persistence/local-score-reposi
 import { createSatbStarterExample } from "../helpers/score-store";
 import { useScoreStore } from "@/presentation/stores/score-store";
 
+
 const TEMPLATE_OPTIONS: readonly {
     readonly value: ScoreTemplate;
     readonly label: string;
@@ -91,7 +92,12 @@ export function LibraryPage() {
     async function handleOpenScore(id: string) {
         const loaded = await scoreRepository.getScoreById(id);
         if (!loaded) return;
-        loadScore(loaded);
+
+        const autosave = await scoreRepository.getLatestAutosave(id);
+        const recoveryCandidate =
+            autosave && autosave.updatedAt > loaded.updatedAt ? autosave : null;
+
+        loadScore(loaded, recoveryCandidate);
         navigate("/editor");
     }
 

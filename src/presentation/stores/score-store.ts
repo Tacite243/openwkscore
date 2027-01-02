@@ -12,10 +12,12 @@ export interface ScoreEditorState {
     readonly undoLabel: string | null;
     readonly redoLabel: string | null;
     readonly selectedHit: RenderedHitBox | null;
+    readonly pendingRecoveryScore: Score | null;
     readonly zoom: number;
-    markSaved: () => void;
 
-    loadScore: (score: Score) => void;
+    loadScore: (score: Score, recoveryCandidate?: Score | null) => void;
+    acceptRecovery: () => void;
+    dismissRecovery: () => void;
     executeCommand: (
         command: ScoreCommand,
         options?: { allowMerge?: boolean },
@@ -23,6 +25,7 @@ export interface ScoreEditorState {
     undo: () => void;
     redo: () => void;
     selectHit: (hit: RenderedHitBox | null) => void;
+    markSaved: () => void;
     setZoom: (zoom: number) => void;
 }
 
@@ -45,22 +48,33 @@ export const useScoreStore = create<ScoreEditorState>((set, get) => ({
     history: initialHistory,
     ...snapshotHistoryMeta(initialHistory),
     selectedHit: null,
+    pendingRecoveryScore: null,
     zoom: 0.95,
 
-    markSaved: () => {
-        const { history } = get();
-        history.markSaved();
-        set(snapshotHistoryMeta(history));
-    },
-
-    loadScore: (score) => {
+    loadScore: (score, recoveryCandidate = null) => {
         const history = new CommandHistory(score);
         set({
             history,
             ...snapshotHistoryMeta(history),
             selectedHit: null,
+            pendingRecoveryScore: recoveryCandidate,
         });
     },
+
+    acceptRecovery: () => {
+        const candidate = get().pendingRecoveryScore;
+        if (!candidate) return;
+        const history = new CommandHistory(candidate);
+        set({
+            history,
+            ...snapshotHistoryMeta(history),
+            isDirty: true,
+            selectedHit: null,
+            pendingRecoveryScore: null,
+        });
+    },
+
+    dismissRecovery: () => set({ pendingRecoveryScore: null }),
 
     executeCommand: (command, options) => {
         const { history } = get();
@@ -83,6 +97,12 @@ export const useScoreStore = create<ScoreEditorState>((set, get) => ({
     },
 
     selectHit: (hit) => set({ selectedHit: hit }),
+
+    markSaved: () => {
+        const { history } = get();
+        history.markSaved();
+        set(snapshotHistoryMeta(history));
+    },
 
     setZoom: (zoom) => {
         const clamped = Math.max(0.5, Math.min(2.0, Number(zoom.toFixed(2))));

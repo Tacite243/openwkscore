@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
     ArrowDown,
     ArrowUp,
@@ -25,6 +25,7 @@ import { computeScoreLayout } from "@/presentation/layout/layout-engine";
 import { useScoreStore } from "@/presentation/stores/score-store";
 import { useWorkspaceStore } from "@/presentation/stores/workspace-store";
 
+
 export function EditorPage() {
     const score = useScoreStore((s) => s.score);
     const canUndo = useScoreStore((s) => s.canUndo);
@@ -33,6 +34,11 @@ export function EditorPage() {
     const undoLabel = useScoreStore((s) => s.undoLabel);
     const redoLabel = useScoreStore((s) => s.redoLabel);
     const selectedHit = useScoreStore((s) => s.selectedHit);
+
+    const pendingRecoveryScore = useScoreStore((s) => s.pendingRecoveryScore);
+    const acceptRecovery = useScoreStore((s) => s.acceptRecovery);
+    const dismissRecovery = useScoreStore((s) => s.dismissRecovery);
+    const [autosaveTime, setAutosaveTime] = useState<string | null>(null);
 
     const executeCommand = useScoreStore((s) => s.executeCommand);
     const undo = useScoreStore((s) => s.undo);
@@ -83,6 +89,27 @@ export function EditorPage() {
         setSaveMessage("Enregistré");
         setTimeout(() => setSaveMessage(null), 1800);
     }
+
+    // Auto-save silencieux vers SQLite 2.5s apres la derniere modification
+    useEffect(() => {
+        if (!isDirty) return;
+        const timer = setTimeout(() => {
+            void scoreRepository
+                .saveAutosaveSnapshot(score.id, score)
+                .then(() => {
+                    setAutosaveTime(
+                        new Date().toLocaleTimeString([], {
+                            hour: "2-digit",
+                            minute: "2-digit",
+                        }),
+                    );
+                })
+                .catch((err: unknown) => {
+                    console.error("Autosave failed:", err);
+                });
+        }, 2500);
+        return () => clearTimeout(timer);
+    }, [isDirty, score]);
 
     return (
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -269,6 +296,34 @@ export function EditorPage() {
                     </aside>
                 )}
             </div>
+            {pendingRecoveryScore && (
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs">
+                    <span>
+                        Une sauvegarde automatique plus récente a été détectée suite à une
+                        fermeture imprévue.
+                    </span>
+                    <div className="flex items-center gap-2">
+                        <Button size="sm" variant="default" onClick={acceptRecovery}>
+                            Restaurer le brouillon
+                        </Button>
+                        <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => {
+                                dismissRecovery();
+                                void scoreRepository.clearAutosave(score.id);
+                            }}
+                        >
+                            Ignorer
+                        </Button>
+                    </div>
+                </div>
+            )}
+            {autosaveTime && isDirty && (
+                <div className="border-b border-border bg-muted/40 px-4 py-1 text-[11px] text-muted-foreground">
+                    Brouillon récupérable enregistré à {autosaveTime}
+                </div>
+            )}
         </div>
     );
 }
