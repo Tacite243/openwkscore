@@ -38,8 +38,10 @@ import {
 import { scoreRepository } from "@/infrastructure/persistence";
 import { NoteEntryPalette } from "@/presentation/components/NoteEntryPalette";
 import { ScoreCanvas } from "@/presentation/components/ScoreCanvas";
+import { TransportBar } from "@/presentation/components/TransportBar";
 import { findItemAtCursor } from "@/presentation/helpers/score-helpers";
 import { computeScoreLayout } from "@/presentation/layout/layout-engine";
+import { useAudioStore } from "@/presentation/stores/audio-store";
 import { useScoreStore } from "@/presentation/stores/score-store";
 import { useWorkspaceStore } from "@/presentation/stores/workspace-store";
 
@@ -95,6 +97,11 @@ export function EditorPage() {
     const setCustomZoom = useWorkspaceStore((s) => s.setCustomZoom);
     const setInspectorOpen = useWorkspaceStore((s) => s.setInspectorOpen);
 
+    const activeNoteIds = useAudioStore((s) => s.activeNoteIds);
+    const audioStatus = useAudioStore((s) => s.status);
+    const playScore = useAudioStore((s) => s.playScore);
+    const pauseAudio = useAudioStore((s) => s.pause);
+
     const [saveMessage, setSaveMessage] = useState<string | null>(null);
     const [autosaveTime, setAutosaveTime] = useState<string | null>(null);
     const [entryError, setEntryError] = useState<string | null>(null);
@@ -108,8 +115,7 @@ export function EditorPage() {
         () => findItemAtCursor(score, cursor),
         [score, cursor],
     );
-    const selectedNote =
-        selectedItem?.kind === "note" ? selectedItem : null;
+    const selectedNote = selectedItem?.kind === "note" ? selectedItem : null;
 
     // Synchroniser le champ paroles quand on change de note selectionnee
     useEffect(() => {
@@ -254,6 +260,16 @@ export function EditorPage() {
 
             if (e.ctrlKey || e.metaKey || e.altKey) return;
 
+            if (e.code === "Space") {
+                e.preventDefault();
+                if (audioStatus === "playing") {
+                    void pauseAudio();
+                } else {
+                    void playScore(score);
+                }
+                return;
+            }
+
             const lower = e.key.toLowerCase();
             const mappedStep = KEY_TO_STEP[lower];
             if (mappedStep) {
@@ -296,13 +312,17 @@ export function EditorPage() {
         window.addEventListener("keydown", onKeyDown);
         return () => window.removeEventListener("keydown", onKeyDown);
     }, [
+        audioStatus,
         enterNoteAtCursor,
         enterRestAtCursor,
         handleDeleteToRest,
         handleSave,
         moveCursor,
         nudgeSelectedNote,
+        pauseAudio,
+        playScore,
         redo,
+        score,
         setActiveNoteValue,
         toggleActiveDot,
         undo,
@@ -323,7 +343,6 @@ export function EditorPage() {
 
     return (
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-            {/* Toolbar principale */}
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-card/70 px-3 py-2">
                 <div className="flex flex-wrap items-center gap-1.5">
                     <Button
@@ -458,7 +477,6 @@ export function EditorPage() {
                 </div>
             </div>
 
-            {/* Palette musicale F06 */}
             <NoteEntryPalette
                 activeNoteValue={activeNoteValue}
                 activeDots={activeDots}
@@ -517,7 +535,6 @@ export function EditorPage() {
                 </div>
             )}
 
-            {/* Zone de travail : partition + inspecteur escamotable */}
             <div className="flex min-h-0 flex-1 overflow-hidden">
                 <div className="min-w-0 flex-1 overflow-auto bg-muted/40 p-3 sm:p-6">
                     <div className="mx-auto flex max-w-4xl flex-col gap-6">
@@ -529,6 +546,7 @@ export function EditorPage() {
                                 zoomMode={zoomMode}
                                 customZoom={customZoom}
                                 selectedItemId={selectedItem?.id ?? cursor?.itemId}
+                                playingItemIds={activeNoteIds}
                                 onHitSelect={selectFromHit}
                             />
                         ))}
@@ -618,8 +636,11 @@ export function EditorPage() {
 
                             {workspaceMode === "advanced" && (
                                 <div className="rounded-lg border border-border bg-muted/20 p-3 text-[11px] text-muted-foreground">
-                                    <p className="font-semibold text-foreground">Raccourcis clavier</p>
-                                    <p className="mt-1">C D E F G A B : saisir note</p>
+                                    <p className="font-semibold text-foreground">
+                                        Raccourcis clavier
+                                    </p>
+                                    <p className="mt-1">Espace : Lire / Pause</p>
+                                    <p>C D E F G A B : saisir note</p>
                                     <p>1..6 : durée • . : point • 0 : silence</p>
                                     <p>←/→ : curseur • ↑/↓ : demi-ton • Suppr</p>
                                 </div>
@@ -628,6 +649,11 @@ export function EditorPage() {
                     </aside>
                 )}
             </div>
+
+            <TransportBar
+                score={score}
+                currentMeasureIndex={cursor?.measureIndex ?? null}
+            />
         </div>
     );
 }

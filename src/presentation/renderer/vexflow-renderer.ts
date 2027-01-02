@@ -138,14 +138,16 @@ export class VexFlowRenderer implements NotationRenderer {
         }
 
         container.innerHTML = "";
-        const { page, score, zoom, selectedItemId } = input;
+        const { page, score, zoom, selectedItemId, playingItemIds } = input;
+        // Set O(1) pour verifier les notes actives pendant la lecture
+        const playingSet = new Set(playingItemIds ?? []);
         const hitBoxes: RenderedHitBox[] = [];
 
         const renderer = new Renderer(container, Renderer.Backends.SVG);
         renderer.resize(page.width * zoom, page.height * zoom);
         const context = renderer.getContext();
 
-        // Configurer un viewBox logique A4 : le zoom reste vectoriel et instantane
+        // ViewBox logique A4 : le zoom reste vectoriel et instantane
         const svg = container.querySelector("svg");
         if (svg) {
             svg.setAttribute("viewBox", `0 0 ${page.width} ${page.height}`);
@@ -169,6 +171,7 @@ export class VexFlowRenderer implements NotationRenderer {
                 system,
                 sIdx,
                 selectedItemId,
+                playingSet,
                 hitBoxes,
             );
         }
@@ -260,12 +263,13 @@ export class VexFlowRenderer implements NotationRenderer {
         system: LayoutSystem,
         systemIndexInPage: number,
         selectedItemId: string | undefined,
+        playingSet: ReadonlySet<string>,
         hitBoxes: RenderedHitBox[],
     ): void {
         const systemStavesFirstCol: Stave[] = [];
         const stavesByPartFirstCol: Map<number, Stave[]> = new Map();
 
-        // Numero de mesure au debut du systeme (a partir du 2e systeme, style MuseScore)
+        // Numero de mesure au debut du systeme (a partir du 2e systeme)
         const firstSlot = system.measures[0];
         if (svg && firstSlot && firstSlot.measureIndex > 0) {
             appendSvgText(svg, String(firstSlot.measureIndex + 1), {
@@ -278,7 +282,6 @@ export class VexFlowRenderer implements NotationRenderer {
             });
         }
 
-        // Boucle par colonne (mesure) pour aligner toutes les portees verticalement
         for (let colIdx = 0; colIdx < system.measures.length; colIdx += 1) {
             const slot = system.measures[colIdx];
             if (!slot) continue;
@@ -344,7 +347,6 @@ export class VexFlowRenderer implements NotationRenderer {
                     vexStave.setEndBarType(mapBarlineType(measure.barline));
                 }
 
-                // Nom d'instrument aligne a droite dans la marge gauche (complet page 1, abrege ensuite)
                 if (svg && isFirstInSystem && offset.staffIndex === 0) {
                     const isFirstSystemEver =
                         page.pageIndex === 0 && systemIndexInPage === 0;
@@ -366,7 +368,6 @@ export class VexFlowRenderer implements NotationRenderer {
                     });
                 }
 
-                // Force le calcul interne de la largeur des cles/armures avant d'aligner noteStartX
                 vexStave.format();
                 maxNoteStartX = Math.max(maxNoteStartX, vexStave.getNoteStartX());
                 columnStaves.push({
@@ -384,7 +385,6 @@ export class VexFlowRenderer implements NotationRenderer {
                 }
             }
 
-            // Aligner le point de depart des notes puis construire les voix par portee
             const pendingVoices: PendingMeasureVoice[] = [];
             const voicesGroupedByStave: Voice[][] = [];
             const allColumnVoices: Voice[] = [];
@@ -435,6 +435,7 @@ export class VexFlowRenderer implements NotationRenderer {
                             item,
                             effectiveClef,
                             selectedItemId === item.id,
+                            playingSet.has(item.id),
                         );
                         noteEntries.push({ item, itemIndex: iIdx, vexNote });
                     }
@@ -468,7 +469,6 @@ export class VexFlowRenderer implements NotationRenderer {
                 }
             }
 
-            // IMPORTANT VexFlow : joinVoices() PAR PORTEE, puis format() SUR TOUTE LA COLONNE
             if (allColumnVoices.length > 0) {
                 const formatter = new Formatter();
                 for (const staveVoices of voicesGroupedByStave) {
@@ -511,7 +511,6 @@ export class VexFlowRenderer implements NotationRenderer {
             }
         }
 
-        // Connecteurs de systeme (ligne gauche + accolade Piano ou crochet Chorale)
         if (systemStavesFirstCol.length > 1) {
             const top = systemStavesFirstCol[0];
             const bottom = systemStavesFirstCol[systemStavesFirstCol.length - 1];
@@ -550,6 +549,7 @@ export class VexFlowRenderer implements NotationRenderer {
         item: MusicItem,
         clef: Clef,
         isSelected: boolean,
+        isPlaying: boolean,
     ): StaveNote {
         const vexClef = toVexClef(clef).type;
         let staveNote: StaveNote;
@@ -591,7 +591,6 @@ export class VexFlowRenderer implements NotationRenderer {
             Dot.buildAndAttach([staveNote], { all: true });
         }
 
-        // Paroles sous la note (police serif propre, style MuseScore)
         if (item.kind !== "rest" && item.lyrics && item.lyrics.length > 0) {
             const firstVerse = item.lyrics[0];
             if (firstVerse) {
@@ -606,7 +605,10 @@ export class VexFlowRenderer implements NotationRenderer {
             }
         }
 
-        if (isSelected) {
+        // Priorite visuelle au playhead temps reel (emeraude), puis selection edition (bleu)
+        if (isPlaying) {
+            staveNote.setStyle({ fillStyle: "#059669", strokeStyle: "#059669" });
+        } else if (isSelected) {
             staveNote.setStyle({ fillStyle: "#2563eb", strokeStyle: "#2563eb" });
         }
 

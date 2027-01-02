@@ -14,6 +14,7 @@ interface ScoreCanvasProps {
     readonly zoomMode: ZoomMode;
     readonly customZoom: number;
     readonly selectedItemId?: EntityId;
+    readonly playingItemIds?: readonly EntityId[];
     readonly onHitSelect?: (hit: RenderedHitBox | null) => void;
 }
 
@@ -23,6 +24,7 @@ export function ScoreCanvas({
     zoomMode,
     customZoom,
     selectedItemId,
+    playingItemIds,
     onHitSelect,
 }: ScoreCanvasProps) {
     const wrapperRef = useRef<HTMLDivElement | null>(null);
@@ -71,6 +73,7 @@ export function ScoreCanvas({
                 page,
                 zoom: effectiveZoom,
                 selectedItemId,
+                playingItemIds,
             })
             .catch((err: unknown) => {
                 if (!cancelled) {
@@ -81,7 +84,7 @@ export function ScoreCanvas({
         return () => {
             cancelled = true;
         };
-    }, [score, page, effectiveZoom, selectedItemId]);
+    }, [score, page, effectiveZoom, selectedItemId, playingItemIds]);
 
     useEffect(() => {
         return () => {
