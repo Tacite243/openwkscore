@@ -1,9 +1,11 @@
 import { Volume2, VolumeX } from "lucide-react";
+import { UpdatePartMixerCommand } from "@/application";
 import { Button } from "@/components/ui/button";
 import { useScoreStore } from "@/presentation/stores/score-store";
 
 export function MixerPage() {
     const score = useScoreStore((s) => s.score);
+    const executeCommand = useScoreStore((s) => s.executeCommand);
 
     return (
         <div className="flex-1 overflow-auto p-4 sm:p-6">
@@ -13,8 +15,8 @@ export function MixerPage() {
                         Mixage & Voix — {score.title}
                     </h1>
                     <p className="text-sm text-muted-foreground">
-                        Préparation des pistes par voix/instrument (le moteur audio
-                        rustysynth sera branché en Phase 2).
+                        Réglez le volume, le mode Mute et le mode Solo de chaque voix (prêt
+                        pour le moteur audio rustysynth).
                     </p>
                 </div>
 
@@ -39,6 +41,21 @@ export function MixerPage() {
                                     ) : (
                                         <Volume2 className="h-4 w-4 text-muted-foreground" />
                                     )}
+                                    <input
+                                        type="range"
+                                        min={0}
+                                        max={100}
+                                        value={Math.round(part.mixer.volume * 100)}
+                                        onChange={(e) =>
+                                            executeCommand(
+                                                new UpdatePartMixerCommand(part.id, {
+                                                    volume: Number(e.currentTarget.value) / 100,
+                                                }),
+                                            )
+                                        }
+                                        className="w-28 accent-primary"
+                                        aria-label={`Volume ${part.instrument.name}`}
+                                    />
                                     <span className="w-10 text-right text-xs font-medium">
                                         {Math.round(part.mixer.volume * 100)}%
                                     </span>
@@ -47,14 +64,26 @@ export function MixerPage() {
                                 <Button
                                     variant={part.mixer.muted ? "destructive" : "outline"}
                                     size="sm"
-                                    disabled
+                                    onClick={() =>
+                                        executeCommand(
+                                            new UpdatePartMixerCommand(part.id, {
+                                                muted: !part.mixer.muted,
+                                            }),
+                                        )
+                                    }
                                 >
                                     Mute
                                 </Button>
                                 <Button
                                     variant={part.mixer.solo ? "default" : "outline"}
                                     size="sm"
-                                    disabled
+                                    onClick={() =>
+                                        executeCommand(
+                                            new UpdatePartMixerCommand(part.id, {
+                                                solo: !part.mixer.solo,
+                                            }),
+                                        )
+                                    }
                                 >
                                     Solo
                                 </Button>

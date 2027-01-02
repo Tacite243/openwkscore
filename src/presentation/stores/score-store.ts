@@ -1,6 +1,18 @@
 import { create } from "zustand";
 import { CommandHistory, type ScoreCommand } from "@/application";
-import { createScoreFromTemplate, type Score } from "@/domain";
+import {
+    createScoreFromTemplate,
+    type Dots,
+    type NoteValue,
+    type Score,
+} from "@/domain";
+import {
+    getDefaultOctaveForClef,
+    getStaffClefAtCursor,
+    resolveCursorFromHit,
+    stepCursor,
+    type CursorTarget,
+} from "@/presentation/helpers/score-helpers";
 import type { RenderedHitBox } from "@/presentation/renderer/contracts";
 
 export interface ScoreEditorState {
@@ -11,7 +23,10 @@ export interface ScoreEditorState {
     readonly isDirty: boolean;
     readonly undoLabel: string | null;
     readonly redoLabel: string | null;
-    readonly selectedHit: RenderedHitBox | null;
+    readonly cursor: CursorTarget | null;
+    readonly activeNoteValue: NoteValue;
+    readonly activeDots: Dots;
+    readonly activeOctave: number;
     readonly pendingRecoveryScore: Score | null;
     readonly zoom: number;
 
@@ -24,7 +39,12 @@ export interface ScoreEditorState {
     ) => void;
     undo: () => void;
     redo: () => void;
-    selectHit: (hit: RenderedHitBox | null) => void;
+    selectFromHit: (hit: RenderedHitBox | null) => void;
+    setCursor: (cursor: CursorTarget | null) => void;
+    moveCursor: (delta: 1 | -1, preferredNextIndex?: number) => void;
+    setActiveNoteValue: (value: NoteValue) => void;
+    toggleActiveDot: () => void;
+    setActiveOctave: (octave: number) => void;
     markSaved: () => void;
     setZoom: (zoom: number) => void;
 }
@@ -40,23 +60,45 @@ function snapshotHistoryMeta(history: CommandHistory) {
     };
 }
 
-const initialHistory = new CommandHistory(
-    createScoreFromTemplate("satb", { title: "Nouvelle partition" }),
-);
+function defaultCursorForScore(score: Score): CursorTarget | null {
+    const part = score.parts[0];
+    const staff = part?.staves[0];
+    const voice = staff?.measures[0]?.voices[0];
+    if (!part || !staff || !voice) return null;
+    return {
+        partId: part.id,
+        staffId: staff.id,
+        measureIndex: 0,
+        voiceNumber: voice.number,
+        itemIndex: 0,
+        itemId: voice.items[0]?.id,
+    };
+}
+
+const initialScore = createScoreFromTemplate("satb", {
+    title: "Nouvelle partition",
+});
+const initialHistory = new CommandHistory(initialScore);
 
 export const useScoreStore = create<ScoreEditorState>((set, get) => ({
     history: initialHistory,
     ...snapshotHistoryMeta(initialHistory),
-    selectedHit: null,
+    cursor: defaultCursorForScore(initialScore),
+    activeNoteValue: "quarter",
+    activeDots: 0,
+    activeOctave: 4,
     pendingRecoveryScore: null,
     zoom: 0.95,
 
     loadScore: (score, recoveryCandidate = null) => {
         const history = new CommandHistory(score);
+        const cursor = defaultCursorForScore(score);
+        const clef = getStaffClefAtCursor(score, cursor);
         set({
             history,
             ...snapshotHistoryMeta(history),
-            selectedHit: null,
+            cursor,
+            activeOctave: getDefaultOctaveForClef(clef),
             pendingRecoveryScore: recoveryCandidate,
         });
     },
@@ -69,7 +111,7 @@ export const useScoreStore = create<ScoreEditorState>((set, get) => ({
             history,
             ...snapshotHistoryMeta(history),
             isDirty: true,
-            selectedHit: null,
+            cursor: defaultCursorForScore(candidate),
             pendingRecoveryScore: null,
         });
     },
@@ -96,7 +138,36 @@ export const useScoreStore = create<ScoreEditorState>((set, get) => ({
         set(snapshotHistoryMeta(history));
     },
 
-    selectHit: (hit) => set({ selectedHit: hit }),
+    selectFromHit: (hit) => {
+        const { score } = get();
+        const nextCursor = resolveCursorFromHit(score, hit);
+        if (!nextCursor) {
+            set({ cursor: null });
+            return;
+        }
+        const clef = getStaffClefAtCursor(score, nextCursor);
+        set({
+            cursor: nextCursor,
+            activeOctave: getDefaultOctaveForClef(clef),
+        });
+    },
+
+    setCursor: (cursor) => set({ cursor }),
+
+    moveCursor: (delta, preferredNextIndex) => {
+        const { score, cursor } = get();
+        if (!cursor) return;
+        const next = stepCursor(score, cursor, delta, preferredNextIndex);
+        set({ cursor: next });
+    },
+
+    setActiveNoteValue: (activeNoteValue) => set({ activeNoteValue }),
+
+    toggleActiveDot: () =>
+        set((state) => ({ activeDots: state.activeDots === 0 ? 1 : 0 })),
+
+    setActiveOctave: (octave) =>
+        set({ activeOctave: Math.max(1, Math.min(7, octave)) }),
 
     markSaved: () => {
         const { history } = get();

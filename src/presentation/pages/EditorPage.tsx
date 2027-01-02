@@ -1,7 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
     ArrowDown,
     ArrowUp,
+    ChevronLeft,
+    ChevronRight,
     Maximize2,
     PanelRight,
     Plus,
@@ -14,17 +16,51 @@ import {
 import {
     AddMeasureCommand,
     ChangePitchCommand,
+    DeleteNoteToRestCommand,
+    SetAccidentalCommand,
+    SetLyricCommand,
+    SetNoteEntryCommand,
     TransposeScoreCommand,
 } from "@/application";
 import { Button } from "@/components/ui/button";
-import { formatPitch, transposePitchSemitones } from "@/domain";
-import { scoreRepository } from "@/infrastructure/persistence/local-score-repository";
+import {
+    createDuration,
+    createEntityId,
+    createPitch,
+    formatPitch,
+    transposePitchSemitones,
+    type Accidental,
+    type Alter,
+    type LyricSyllable,
+    type NoteValue,
+    type Step,
+} from "@/domain";
+import { scoreRepository } from "@/infrastructure/persistence";
+import { NoteEntryPalette } from "@/presentation/components/NoteEntryPalette";
 import { ScoreCanvas } from "@/presentation/components/ScoreCanvas";
-import { findNoteAtHit } from "../helpers/score-store";
+import { findItemAtCursor } from "@/presentation/helpers/score-helpers";
 import { computeScoreLayout } from "@/presentation/layout/layout-engine";
 import { useScoreStore } from "@/presentation/stores/score-store";
 import { useWorkspaceStore } from "@/presentation/stores/workspace-store";
 
+const KEY_TO_STEP: Record<string, Step> = {
+    c: "C",
+    d: "D",
+    e: "E",
+    f: "F",
+    g: "G",
+    a: "A",
+    b: "B",
+};
+
+const DIGIT_TO_DURATION: Record<string, NoteValue> = {
+    "1": "whole",
+    "2": "half",
+    "3": "quarter",
+    "4": "eighth",
+    "5": "16th",
+    "6": "32nd",
+};
 
 export function EditorPage() {
     const score = useScoreStore((s) => s.score);
@@ -33,17 +69,22 @@ export function EditorPage() {
     const isDirty = useScoreStore((s) => s.isDirty);
     const undoLabel = useScoreStore((s) => s.undoLabel);
     const redoLabel = useScoreStore((s) => s.redoLabel);
-    const selectedHit = useScoreStore((s) => s.selectedHit);
-
+    const cursor = useScoreStore((s) => s.cursor);
+    const activeNoteValue = useScoreStore((s) => s.activeNoteValue);
+    const activeDots = useScoreStore((s) => s.activeDots);
+    const activeOctave = useScoreStore((s) => s.activeOctave);
     const pendingRecoveryScore = useScoreStore((s) => s.pendingRecoveryScore);
-    const acceptRecovery = useScoreStore((s) => s.acceptRecovery);
-    const dismissRecovery = useScoreStore((s) => s.dismissRecovery);
-    const [autosaveTime, setAutosaveTime] = useState<string | null>(null);
 
     const executeCommand = useScoreStore((s) => s.executeCommand);
     const undo = useScoreStore((s) => s.undo);
     const redo = useScoreStore((s) => s.redo);
-    const selectHit = useScoreStore((s) => s.selectHit);
+    const selectFromHit = useScoreStore((s) => s.selectFromHit);
+    const moveCursor = useScoreStore((s) => s.moveCursor);
+    const setActiveNoteValue = useScoreStore((s) => s.setActiveNoteValue);
+    const toggleActiveDot = useScoreStore((s) => s.toggleActiveDot);
+    const setActiveOctave = useScoreStore((s) => s.setActiveOctave);
+    const acceptRecovery = useScoreStore((s) => s.acceptRecovery);
+    const dismissRecovery = useScoreStore((s) => s.dismissRecovery);
     const markSaved = useScoreStore((s) => s.markSaved);
 
     const workspaceMode = useWorkspaceStore((s) => s.workspaceMode);
@@ -55,40 +96,33 @@ export function EditorPage() {
     const setInspectorOpen = useWorkspaceStore((s) => s.setInspectorOpen);
 
     const [saveMessage, setSaveMessage] = useState<string | null>(null);
+    const [autosaveTime, setAutosaveTime] = useState<string | null>(null);
+    const [entryError, setEntryError] = useState<string | null>(null);
+
+    const [lyricText, setLyricText] = useState("");
+    const [lyricSyllabic, setLyricSyllabic] =
+        useState<LyricSyllable["syllabic"]>("single");
 
     const layout = useMemo(() => computeScoreLayout(score), [score]);
-    const selectedNote = useMemo(
-        () => (selectedHit ? findNoteAtHit(score, selectedHit) : null),
-        [score, selectedHit],
+    const selectedItem = useMemo(
+        () => findItemAtCursor(score, cursor),
+        [score, cursor],
     );
+    const selectedNote =
+        selectedItem?.kind === "note" ? selectedItem : null;
 
-    function nudgeSelectedNote(semitones: number) {
-        if (!selectedHit || !selectedNote || selectedHit.voiceNumber === undefined) {
-            return;
-        }
-
-        const nextPitch = transposePitchSemitones(selectedNote.pitch, semitones);
-        executeCommand(
-            new ChangePitchCommand(
-                {
-                    partId: selectedHit.partId,
-                    staffId: selectedHit.staffId,
-                    measureIndex: selectedHit.measureIndex,
-                    voiceNumber: selectedHit.voiceNumber,
-                },
-                selectedNote.id,
-                nextPitch,
-            ),
-            { allowMerge: true },
-        );
-    }
-
-    async function handleSave() {
-        await scoreRepository.saveScore(score);
-        markSaved();
-        setSaveMessage("Enregistré");
-        setTimeout(() => setSaveMessage(null), 1800);
-    }
+    // Synchroniser le champ paroles quand on change de note selectionnee
+    useEffect(() => {
+        const first =
+            selectedItem && selectedItem.kind !== "rest"
+                ? selectedItem.lyrics?.[0]
+                : undefined;
+        const timer = setTimeout(() => {
+            setLyricText(first?.text ?? "");
+            setLyricSyllabic(first?.syllabic ?? "single");
+        }, 0);
+        return () => clearTimeout(timer);
+    }, [selectedItem]);
 
     // Auto-save silencieux vers SQLite 2.5s apres la derniere modification
     useEffect(() => {
@@ -111,9 +145,185 @@ export function EditorPage() {
         return () => clearTimeout(timer);
     }, [isDirty, score]);
 
+    const handleSave = useCallback(async () => {
+        await scoreRepository.saveScore(score);
+        markSaved();
+        setAutosaveTime(null);
+        setSaveMessage("Enregistré");
+        setTimeout(() => setSaveMessage(null), 1800);
+    }, [score, markSaved]);
+
+    const enterNoteAtCursor = useCallback(
+        (step: Step) => {
+            if (!cursor) return;
+            try {
+                setEntryError(null);
+                const cmd = new SetNoteEntryCommand(cursor, cursor.itemIndex, {
+                    kind: "note",
+                    id: createEntityId("note"),
+                    pitch: createPitch(step, activeOctave),
+                    duration: createDuration(activeNoteValue, activeDots),
+                });
+                executeCommand(cmd);
+                moveCursor(1, cmd.nextCursorIndex);
+            } catch (err) {
+                setEntryError(
+                    err instanceof Error ? err.message : "Impossible d'insérer ici",
+                );
+            }
+        },
+        [cursor, activeOctave, activeNoteValue, activeDots, executeCommand, moveCursor],
+    );
+
+    const enterRestAtCursor = useCallback(() => {
+        if (!cursor) return;
+        try {
+            setEntryError(null);
+            const cmd = new SetNoteEntryCommand(cursor, cursor.itemIndex, {
+                kind: "rest",
+                id: createEntityId("rest"),
+                duration: createDuration(activeNoteValue, activeDots),
+            });
+            executeCommand(cmd);
+            moveCursor(1, cmd.nextCursorIndex);
+        } catch (err) {
+            setEntryError(
+                err instanceof Error ? err.message : "Impossible d'insérer le silence",
+            );
+        }
+    }, [cursor, activeNoteValue, activeDots, executeCommand, moveCursor]);
+
+    const nudgeSelectedNote = useCallback(
+        (semitones: number) => {
+            if (!cursor || !selectedNote) return;
+            const nextPitch = transposePitchSemitones(selectedNote.pitch, semitones);
+            executeCommand(
+                new ChangePitchCommand(cursor, selectedNote.id, nextPitch),
+                { allowMerge: true },
+            );
+        },
+        [cursor, selectedNote, executeCommand],
+    );
+
+    const handleDeleteToRest = useCallback(() => {
+        if (!cursor || !selectedNote) return;
+        executeCommand(new DeleteNoteToRestCommand(cursor, cursor.itemIndex));
+    }, [cursor, selectedNote, executeCommand]);
+
+    const handleSetAccidental = useCallback(
+        (alter: Alter, accidental: Accidental) => {
+            if (!cursor || !selectedNote) return;
+            executeCommand(
+                new SetAccidentalCommand(cursor, selectedNote.id, alter, accidental),
+            );
+        },
+        [cursor, selectedNote, executeCommand],
+    );
+
+    // Raccourcis clavier pro (desactives si focus dans un input/select)
+    useEffect(() => {
+        function onKeyDown(e: KeyboardEvent) {
+            const target = e.target;
+            if (
+                target instanceof HTMLInputElement ||
+                target instanceof HTMLTextAreaElement ||
+                target instanceof HTMLSelectElement
+            ) {
+                return;
+            }
+
+            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+                e.preventDefault();
+                if (e.shiftKey) {
+                    redo();
+                } else {
+                    undo();
+                }
+                return;
+            }
+            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") {
+                e.preventDefault();
+                redo();
+                return;
+            }
+            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+                e.preventDefault();
+                void handleSave();
+                return;
+            }
+
+            if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+            const lower = e.key.toLowerCase();
+            const mappedStep = KEY_TO_STEP[lower];
+            if (mappedStep) {
+                e.preventDefault();
+                enterNoteAtCursor(mappedStep);
+                return;
+            }
+
+            const mappedDur = DIGIT_TO_DURATION[e.key];
+            if (mappedDur) {
+                e.preventDefault();
+                setActiveNoteValue(mappedDur);
+                return;
+            }
+
+            if (e.key === "0") {
+                e.preventDefault();
+                enterRestAtCursor();
+            } else if (e.key === ".") {
+                e.preventDefault();
+                toggleActiveDot();
+            } else if (e.key === "ArrowUp") {
+                e.preventDefault();
+                nudgeSelectedNote(1);
+            } else if (e.key === "ArrowDown") {
+                e.preventDefault();
+                nudgeSelectedNote(-1);
+            } else if (e.key === "ArrowRight") {
+                e.preventDefault();
+                moveCursor(1);
+            } else if (e.key === "ArrowLeft") {
+                e.preventDefault();
+                moveCursor(-1);
+            } else if (e.key === "Delete" || e.key === "Backspace") {
+                e.preventDefault();
+                handleDeleteToRest();
+            }
+        }
+
+        window.addEventListener("keydown", onKeyDown);
+        return () => window.removeEventListener("keydown", onKeyDown);
+    }, [
+        enterNoteAtCursor,
+        enterRestAtCursor,
+        handleDeleteToRest,
+        handleSave,
+        moveCursor,
+        nudgeSelectedNote,
+        redo,
+        setActiveNoteValue,
+        toggleActiveDot,
+        undo,
+    ]);
+
+    function handleApplyLyric(e: React.FormEvent) {
+        e.preventDefault();
+        if (!cursor || !selectedNote) return;
+        const trimmed = lyricText.trim();
+        executeCommand(
+            new SetLyricCommand(
+                cursor,
+                selectedNote.id,
+                trimmed ? { verse: 1, text: trimmed, syllabic: lyricSyllabic } : null,
+            ),
+        );
+    }
+
     return (
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-            {/* Toolbar editeur fluide (wrap automatique sur petite fenetre) */}
+            {/* Toolbar principale */}
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-card/70 px-3 py-2">
                 <div className="flex flex-wrap items-center gap-1.5">
                     <Button
@@ -121,7 +331,7 @@ export function EditorPage() {
                         size="sm"
                         disabled={!canUndo}
                         onClick={undo}
-                        title={undoLabel ? `Annuler : ${undoLabel}` : "Annuler"}
+                        title={undoLabel ? `Annuler : ${undoLabel} (Ctrl+Z)` : "Annuler"}
                     >
                         <Undo2 className="h-4 w-4" />
                     </Button>
@@ -130,7 +340,7 @@ export function EditorPage() {
                         size="sm"
                         disabled={!canRedo}
                         onClick={redo}
-                        title={redoLabel ? `Rétablir : ${redoLabel}` : "Rétablir"}
+                        title={redoLabel ? `Rétablir : ${redoLabel} (Ctrl+Y)` : "Rétablir"}
                     >
                         <Redo2 className="h-4 w-4" />
                     </Button>
@@ -145,6 +355,25 @@ export function EditorPage() {
                     </Button>
 
                     <div className="mx-1 hidden h-5 w-px bg-border sm:block" />
+
+                    <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={!cursor}
+                        onClick={() => moveCursor(-1)}
+                        title="Élément précédent (←)"
+                    >
+                        <ChevronLeft className="h-4 w-4" />
+                    </Button>
+                    <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={!cursor}
+                        onClick={() => moveCursor(1)}
+                        title="Élément suivant (→)"
+                    >
+                        <ChevronRight className="h-4 w-4" />
+                    </Button>
 
                     <Button
                         variant="outline"
@@ -229,73 +458,22 @@ export function EditorPage() {
                 </div>
             </div>
 
-            {/* Zone de travail : partition + inspecteur escamotable */}
-            <div className="flex min-h-0 flex-1 overflow-hidden">
-                <div className="min-w-0 flex-1 overflow-auto bg-muted/40 p-3 sm:p-6">
-                    <div className="mx-auto flex max-w-4xl flex-col gap-6">
-                        {layout.pages.map((page) => (
-                            <ScoreCanvas
-                                key={page.pageIndex}
-                                score={score}
-                                page={page}
-                                zoomMode={zoomMode}
-                                customZoom={customZoom}
-                                selectedItemId={selectedHit?.itemId}
-                                onHitSelect={selectHit}
-                            />
-                        ))}
-                    </div>
-                </div>
+            {/* Palette musicale F06 */}
+            <NoteEntryPalette
+                activeNoteValue={activeNoteValue}
+                activeDots={activeDots}
+                activeOctave={activeOctave}
+                hasCursor={cursor !== null}
+                canModifyNote={selectedNote !== null}
+                onSelectNoteValue={setActiveNoteValue}
+                onToggleDot={toggleActiveDot}
+                onChangeOctave={setActiveOctave}
+                onEnterNote={enterNoteAtCursor}
+                onEnterRest={enterRestAtCursor}
+                onSetAccidental={handleSetAccidental}
+                onDeleteToRest={handleDeleteToRest}
+            />
 
-                {inspectorOpen && (
-                    <aside className="hidden w-64 shrink-0 overflow-auto border-l border-border bg-card p-4 lg:block xl:w-72">
-                        <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                            Inspecteur
-                        </h2>
-
-                        <div className="mt-4 space-y-4 text-sm">
-                            <div className="rounded-lg border border-border bg-muted/30 p-3">
-                                <p className="text-xs font-medium text-muted-foreground">
-                                    Partition
-                                </p>
-                                <p className="mt-1 font-semibold">{score.title}</p>
-                                <p className="text-xs text-muted-foreground">
-                                    ♩ = {score.tempo} • {score.timeSignature.beats}/
-                                    {score.timeSignature.beatType}
-                                </p>
-                            </div>
-
-                            {selectedNote ? (
-                                <div className="space-y-2 rounded-lg border border-border p-3">
-                                    <p className="text-xs font-medium text-muted-foreground">
-                                        Note sélectionnée
-                                    </p>
-                                    <p className="text-lg font-bold">
-                                        {formatPitch(selectedNote.pitch)}
-                                    </p>
-                                    <p className="text-xs text-muted-foreground">
-                                        Durée : {selectedNote.duration.value}
-                                        {selectedNote.duration.dots > 0
-                                            ? ` (${selectedNote.duration.dots} pt)`
-                                            : ""}
-                                    </p>
-                                    {workspaceMode === "advanced" && selectedHit && (
-                                        <p className="text-xs text-muted-foreground">
-                                            Mesure {selectedHit.measureIndex + 1} • Voix{" "}
-                                            {selectedHit.voiceNumber ?? 1}
-                                        </p>
-                                    )}
-                                </div>
-                            ) : (
-                                <p className="text-xs text-muted-foreground">
-                                    Cliquez sur une note dans la partition pour afficher et
-                                    modifier ses propriétés.
-                                </p>
-                            )}
-                        </div>
-                    </aside>
-                )}
-            </div>
             {pendingRecoveryScore && (
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs">
                     <span>
@@ -319,11 +497,137 @@ export function EditorPage() {
                     </div>
                 </div>
             )}
-            {autosaveTime && isDirty && (
+
+            {entryError && (
+                <div className="flex items-center justify-between border-b border-destructive/30 bg-destructive/10 px-4 py-1.5 text-xs text-destructive">
+                    <span>{entryError}</span>
+                    <button
+                        type="button"
+                        onClick={() => setEntryError(null)}
+                        className="font-medium underline"
+                    >
+                        Fermer
+                    </button>
+                </div>
+            )}
+
+            {autosaveTime && isDirty && !entryError && (
                 <div className="border-b border-border bg-muted/40 px-4 py-1 text-[11px] text-muted-foreground">
                     Brouillon récupérable enregistré à {autosaveTime}
                 </div>
             )}
+
+            {/* Zone de travail : partition + inspecteur escamotable */}
+            <div className="flex min-h-0 flex-1 overflow-hidden">
+                <div className="min-w-0 flex-1 overflow-auto bg-muted/40 p-3 sm:p-6">
+                    <div className="mx-auto flex max-w-4xl flex-col gap-6">
+                        {layout.pages.map((page) => (
+                            <ScoreCanvas
+                                key={page.pageIndex}
+                                score={score}
+                                page={page}
+                                zoomMode={zoomMode}
+                                customZoom={customZoom}
+                                selectedItemId={selectedItem?.id ?? cursor?.itemId}
+                                onHitSelect={selectFromHit}
+                            />
+                        ))}
+                    </div>
+                </div>
+
+                {inspectorOpen && (
+                    <aside className="hidden w-64 shrink-0 overflow-auto border-l border-border bg-card p-4 lg:block xl:w-72">
+                        <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                            Inspecteur
+                        </h2>
+
+                        <div className="mt-4 space-y-4 text-sm">
+                            <div className="rounded-lg border border-border bg-muted/30 p-3">
+                                <p className="text-xs font-medium text-muted-foreground">
+                                    Partition
+                                </p>
+                                <p className="mt-1 font-semibold">{score.title}</p>
+                                <p className="text-xs text-muted-foreground">
+                                    ♩ = {score.tempo} • {score.timeSignature.beats}/
+                                    {score.timeSignature.beatType}
+                                </p>
+                            </div>
+
+                            {selectedItem ? (
+                                <div className="space-y-3 rounded-lg border border-border p-3">
+                                    <div>
+                                        <p className="text-xs font-medium text-muted-foreground">
+                                            {selectedNote ? "Note sélectionnée" : "Silence sélectionné"}
+                                        </p>
+                                        <p className="text-lg font-bold">
+                                            {selectedNote ? formatPitch(selectedNote.pitch) : "Silence"}
+                                        </p>
+                                        <p className="text-xs text-muted-foreground">
+                                            Durée : {selectedItem.duration.value}
+                                            {selectedItem.duration.dots > 0 ? " (pointée)" : ""}
+                                        </p>
+                                        {cursor && (
+                                            <p className="text-xs text-muted-foreground">
+                                                Mesure {cursor.measureIndex + 1} • Voix{" "}
+                                                {cursor.voiceNumber}
+                                            </p>
+                                        )}
+                                    </div>
+
+                                    {selectedNote && (
+                                        <form
+                                            onSubmit={handleApplyLyric}
+                                            className="space-y-2 border-t border-border pt-3"
+                                        >
+                                            <p className="text-xs font-medium text-muted-foreground">
+                                                Paroles (couplet 1)
+                                            </p>
+                                            <input
+                                                value={lyricText}
+                                                onChange={(e) => setLyricText(e.currentTarget.value)}
+                                                placeholder="Syllabe (ex: Nza)"
+                                                className="w-full rounded-md border border-input bg-background px-2.5 py-1 text-xs outline-none focus:ring-2 focus:ring-ring"
+                                            />
+                                            <div className="flex gap-1.5">
+                                                <select
+                                                    value={lyricSyllabic}
+                                                    onChange={(e) =>
+                                                        setLyricSyllabic(
+                                                            e.currentTarget.value as LyricSyllable["syllabic"],
+                                                        )
+                                                    }
+                                                    className="flex-1 rounded-md border border-input bg-background px-2 py-1 text-xs outline-none focus:ring-2 focus:ring-ring"
+                                                >
+                                                    <option value="single">Mot entier</option>
+                                                    <option value="begin">Début (-)</option>
+                                                    <option value="middle">Milieu (-)</option>
+                                                    <option value="end">Fin</option>
+                                                </select>
+                                                <Button type="submit" size="sm" className="h-7 text-xs">
+                                                    OK
+                                                </Button>
+                                            </div>
+                                        </form>
+                                    )}
+                                </div>
+                            ) : (
+                                <p className="text-xs text-muted-foreground">
+                                    Cliquez sur une mesure ou une note pour éditer.
+                                </p>
+                            )}
+
+                            {workspaceMode === "advanced" && (
+                                <div className="rounded-lg border border-border bg-muted/20 p-3 text-[11px] text-muted-foreground">
+                                    <p className="font-semibold text-foreground">Raccourcis clavier</p>
+                                    <p className="mt-1">C D E F G A B : saisir note</p>
+                                    <p>1..6 : durée • . : point • 0 : silence</p>
+                                    <p>←/→ : curseur • ↑/↓ : demi-ton • Suppr</p>
+                                </div>
+                            )}
+                        </div>
+                    </aside>
+                )}
+            </div>
         </div>
     );
 }

@@ -15,7 +15,7 @@ import {
     type ScoreTemplate,
 } from "@/domain";
 import { scoreRepository } from "@/infrastructure/persistence/local-score-repository";
-import { createSatbStarterExample } from "../helpers/score-store";
+import { createSatbStarterExample } from "../helpers/score-helpers";
 import { useScoreStore } from "@/presentation/stores/score-store";
 
 
