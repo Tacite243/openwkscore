@@ -18,7 +18,6 @@ export function updatePartById(
     return {
         ...score,
         parts: nextParts,
-        updatedAt: new Date().toISOString(),
     };
 }
 

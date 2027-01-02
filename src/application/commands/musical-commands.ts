@@ -335,7 +335,7 @@ export class AddMeasureCommand implements ScoreCommand {
             }),
         }));
 
-        return { ...score, parts: nextParts, updatedAt: new Date().toISOString() };
+        return { ...score, parts: nextParts };
     }
 
     undo(score: Score): Score {
@@ -366,7 +366,7 @@ export class AddMeasureCommand implements ScoreCommand {
             }),
         }));
 
-        return { ...score, parts: nextParts, updatedAt: new Date().toISOString() };
+        return { ...score, parts: nextParts };
     }
 }
 
@@ -388,7 +388,6 @@ export class ChangeTempoCommand implements ScoreCommand {
         return {
             ...score,
             tempo: this.nextTempo,
-            updatedAt: new Date().toISOString(),
         };
     }
 
@@ -399,7 +398,6 @@ export class ChangeTempoCommand implements ScoreCommand {
         return {
             ...score,
             tempo: this.previousTempo,
-            updatedAt: new Date().toISOString(),
         };
     }
 }

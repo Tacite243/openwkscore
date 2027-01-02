@@ -21,6 +21,12 @@ export interface CommandHistoryOptions {
     readonly maxSnapshots?: number;
 }
 
+interface HistoryEntry {
+    readonly command: ScoreCommand;
+    readonly previousUpdatedAt: string;
+    readonly nextUpdatedAt: string;
+}
+
 // Regroupe plusieurs commandes atomiques en une seule etape Undo/Redo (avec rollback si erreur)
 export class CompositeCommand implements ScoreCommand {
     readonly type = "COMPOSITE";
@@ -72,8 +78,8 @@ export class CompositeCommand implements ScoreCommand {
 
 export class CommandHistory {
     private currentScore: Score;
-    private undoStack: ScoreCommand[] = [];
-    private redoStack: ScoreCommand[] = [];
+    private undoStack: HistoryEntry[] = [];
+    private redoStack: HistoryEntry[] = [];
     private snapshots: HistorySnapshot[] = [];
     private revision = 0;
     private savedRevision = 0;
@@ -103,11 +109,11 @@ export class CommandHistory {
     }
 
     getUndoLabel(): string | null {
-        return this.undoStack[this.undoStack.length - 1]?.label ?? null;
+        return this.undoStack[this.undoStack.length - 1]?.command.label ?? null;
     }
 
     getRedoLabel(): string | null {
-        return this.redoStack[this.redoStack.length - 1]?.label ?? null;
+        return this.redoStack[this.redoStack.length - 1]?.command.label ?? null;
     }
 
     isDirty(): boolean {
@@ -126,20 +132,30 @@ export class CommandHistory {
         command: ScoreCommand,
         options: { allowMerge?: boolean } = {},
     ): HistoryUpdate {
-        const nextScore = command.execute(this.currentScore);
-        this.currentScore = nextScore;
+        const previousUpdatedAt = this.currentScore.updatedAt;
+        const nextUpdatedAt = new Date().toISOString();
+        const executedScore = command.execute(this.currentScore);
+
+        this.currentScore = {
+            ...executedScore,
+            updatedAt: nextUpdatedAt,
+        };
         this.redoStack = [];
 
-        const lastCommand = this.undoStack[this.undoStack.length - 1];
+        const lastEntry = this.undoStack[this.undoStack.length - 1];
         if (
             options.allowMerge &&
-            lastCommand?.canMergeWith?.(command) &&
-            lastCommand.mergeWith
+            lastEntry?.command.canMergeWith?.(command) &&
+            lastEntry.command.mergeWith
         ) {
-            this.undoStack[this.undoStack.length - 1] =
-                lastCommand.mergeWith(command);
+            // On garde le previousUpdatedAt d'origine pour un Undo exact
+            this.undoStack[this.undoStack.length - 1] = {
+                command: lastEntry.command.mergeWith(command),
+                previousUpdatedAt: lastEntry.previousUpdatedAt,
+                nextUpdatedAt,
+            };
         } else {
-            this.undoStack.push(command);
+            this.undoStack.push({ command, previousUpdatedAt, nextUpdatedAt });
             if (this.undoStack.length > this.maxHistory) {
                 this.undoStack.shift();
             }
@@ -161,25 +177,33 @@ export class CommandHistory {
     }
 
     undo(): HistoryUpdate | null {
-        const command = this.undoStack.pop();
-        if (!command) return null;
+        const entry = this.undoStack.pop();
+        if (!entry) return null;
 
-        this.currentScore = command.undo(this.currentScore);
-        this.redoStack.push(command);
+        const undoneScore = entry.command.undo(this.currentScore);
+        this.currentScore = {
+            ...undoneScore,
+            updatedAt: entry.previousUpdatedAt,
+        };
+        this.redoStack.push(entry);
         this.revision -= 1;
 
-        return this.buildUpdate(command.affected);
+        return this.buildUpdate(entry.command.affected);
     }
 
     redo(): HistoryUpdate | null {
-        const command = this.redoStack.pop();
-        if (!command) return null;
+        const entry = this.redoStack.pop();
+        if (!entry) return null;
 
-        this.currentScore = command.execute(this.currentScore);
-        this.undoStack.push(command);
+        const redoneScore = entry.command.execute(this.currentScore);
+        this.currentScore = {
+            ...redoneScore,
+            updatedAt: entry.nextUpdatedAt,
+        };
+        this.undoStack.push(entry);
         this.revision += 1;
 
-        return this.buildUpdate(command.affected);
+        return this.buildUpdate(entry.command.affected);
     }
 
     private captureSnapshot(): void {
