@@ -13,6 +13,7 @@ export interface ScoreEditorState {
     readonly redoLabel: string | null;
     readonly selectedHit: RenderedHitBox | null;
     readonly zoom: number;
+    markSaved: () => void;
 
     loadScore: (score: Score) => void;
     executeCommand: (
@@ -45,6 +46,12 @@ export const useScoreStore = create<ScoreEditorState>((set, get) => ({
     ...snapshotHistoryMeta(initialHistory),
     selectedHit: null,
     zoom: 0.95,
+
+    markSaved: () => {
+        const { history } = get();
+        history.markSaved();
+        set(snapshotHistoryMeta(history));
+    },
 
     loadScore: (score) => {
         const history = new CommandHistory(score);
